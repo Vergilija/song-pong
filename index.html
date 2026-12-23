@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Пинг-Сонг</title>
+<style>
+:root{--bg:#07091E;--cy:#00F0FF;--mg:#FF007F;--tx:#EAF0FF;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,#1d1250,var(--bg) 65%) var(--bg);color:var(--tx);font:15px/1.4 "Trebuchet MS",Verdana,sans-serif;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}
+h1{margin:0;font:italic 900 clamp(22px,5vw,34px) "Arial Black",Impact,sans-serif;color:#fff;text-shadow:0 0 8px var(--mg),0 0 24px var(--mg)}
+#score{font:900 clamp(20px,5vw,36px) "Arial Black",sans-serif;display:flex;gap:16px;font-variant-numeric:tabular-nums}
+#score .p{color:var(--cy);text-shadow:0 0 12px var(--cy)}
+#score .b{color:var(--mg);text-shadow:0 0 12px var(--mg)}
+.wrap,#meter,#panel,nav{width:min(960px,100%,calc((100vh - 240px)*16/9 + 120px))}
+.wrap{position:relative}
+canvas{display:block;width:100%;aspect-ratio:16/9;border:2px solid #5b3df0;border-radius:10px;box-shadow:0 0 28px #5b3df088}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#07091ee6;border-radius:10px;text-align:center;padding:12px;overflow:auto}
+.overlay p{margin:0;max-width:46ch}
+[hidden]{display:none!important}
+button,select,.file{font:inherit;color:var(--tx);background:#151a45;border:1px solid var(--cy);border-radius:8px;padding:7px 14px;cursor:pointer}
+button:hover,.file:hover{box-shadow:0 0 12px var(--cy)}
+#levels .sel{background:#5b3df0;border-color:#fff}
+button:disabled{opacity:.4;cursor:default;box-shadow:none}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.big{font-size:20px;font-weight:700;border-color:var(--mg);box-shadow:0 0 18px var(--mg)}
+#meter{position:relative;height:16px;background:#111640;border-radius:8px;overflow:hidden}
+#level{position:absolute;inset:0 auto 0 0;width:0;background:#59648f}
+#level.on{background:var(--cy);box-shadow:0 0 12px var(--cy)}
+#mark{position:absolute;top:0;bottom:0;width:3px;background:var(--mg)}
+nav{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#panel{background:#0d1133;border:1px solid #5b3df0;border-radius:10px;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px 20px}
+label{display:block}
+input[type=range]{width:100%;accent-color:var(--cy)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+small{color:#aab3dd;display:block}
+body.full{justify-content:center;gap:6px;padding:6px}
+body.full h1,body.full #levels,body.full #debug,body.full #panel,body.full #toggle{display:none}
+body.full .wrap,body.full #meter,body.full nav{width:min(100%,calc((100vh - 140px)*16/9))}
+</style>
+</head>
+<body>
+<h1>Пинг-Сонг</h1>
+<div id="score"><span class="p">ИГРОК</span><span>[<span id="sp">0</span> : <span id="sb">0</span>]</span><span class="b">БОТ</span></div>
+<div class="row" id="levels"><button data-l="0">Уровень 1</button><button data-l="1">Уровень 2</button><button data-l="2">Уровень 3</button></div>
+<div class="wrap">
+  <canvas id="c" width="960" height="540" aria-label="Игровое поле"></canvas>
+  <div class="overlay" id="startScreen">
+    <p>Пойте, чтобы поднять левую ракетку. Чем громче, тем выше. Замолчите, и она опустится.</p>
+    <button class="big" id="start">Старт</button>
+    <p><small>Браузер попросит доступ к микрофону. Звук не записывается и никуда не отправляется.</small></p>
+  </div>
+  <div class="overlay" id="endScreen" hidden><p id="endText"></p><button class="big" id="next"></button></div>
+  <div class="overlay" id="errScreen" hidden role="alert">
+    <p id="errText"></p>
+    <button id="retry">Попробовать снова</button>
+  </div>
+</div>
+<small id="debug"></small>
+<div id="meter" title="Уровень голоса. Розовая черта показывает порог"><div id="level"></div><div id="mark"></div></div>
+<nav>
+  <button id="toggle" aria-expanded="false" aria-controls="panel">Настройки и музыка</button>
+  <span id="status">Микрофон выключен</span>
+  <label class="row">Бот
+    <select id="diff"><option value="easy">Легко</option><option value="mid" selected>Средне</option><option value="hard">Хард</option></select>
+  </label>
+  <button id="pause">Пауза</button>
+  <button id="fs">На весь экран</button>
+</nav>
+<section id="panel" hidden>
+  <div>
+    <label class="file row">Минусовка <input type="file" id="file" accept="audio/*"></label>
+    <div class="row"><button id="play" disabled>Играть</button><span id="time">0:00 / 0:00</span></div>
+    <label>Перемотка<input type="range" id="seek" min="0" max="1000" value="0" disabled></label>
+    <label>Громкость музыки<input type="range" id="vol" min="0" max="1" step="0.01" value="0.5"></label>
+    <small title="Эхоподавление зависит от браузера и устройства">Включайте музыку здесь: так эхоподавлению браузера проще убрать её из микрофона. Это не гарантировано, надёжнее всего наушники.</small>
+  </div>
+  <div>
+    <label>Порог тишины (Noise Gate): <b id="thV"></b><input type="range" id="th" min="0.002" max="0.2" step="0.001" value="0.02"></label>
+    <label>Чувствительность голоса (Gain): <b id="gainV"></b><input type="range" id="gain" min="0.3" max="4" step="0.1" value="1"></label>
+    <label>Скорость реакции / возврата: <b id="speedV"></b><input type="range" id="speed" min="0.5" max="2" step="0.1" value="1"></label>
+    <button id="calib" disabled>Калибровка тишины (2 сек)</button>
+    <button id="full" disabled>Настроить уровень по всей песне</button>
+    <small>Молчите, пока идёт настройка. Всё сохраняется отдельно для каждого уровня.</small>
+    <small id="summary"></small>
+  </div>
+</section>
+<audio id="audio" preload="metadata"></audio>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const cv = $('c'), g = cv.getContext('2d');
+const W = 960, H = 540, PW = 16, PH = 110, R = 9, PX = 30, BX = W - 30 - PW;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* ---------- Audio: mic -> highpass x2 -> lowpass x2 -> analyser ---------- */
+let ctx, stream, analyser, buf, level = 0, voice = 0, calib = null, starting = false;
+let mHold = 0, leak = 0.5, gate = 0.02, mHist = [];
+
+/* ---------- Levels: edit these defaults to ship tuned presets ---------- */
+const LEVELS = [
+  { file: './music1.mp3', ball: '#ffffff', th: .012, gain: 1, speed: 1, vol: .5, leak: .1 },
+  { file: './music2.mp3', ball: '#ffe600', th: .012, gain: 1, speed: 1, vol: .5, leak: .1 },
+  { file: './music3.mp3', ball: '#5cff8a', th: .012, gain: 1, speed: 1, vol: .5, leak: .1 }
+];
+let lv = 0;
+const files = [], KEY = i => 'pingsong.v4.level' + i;
+function preset(i) {
+  try { return { ...LEVELS[i], ...JSON.parse(localStorage.getItem(KEY(i)) || '{}') }; }
+  catch { return { ...LEVELS[i] }; }
+}
+function summary() {
+  $('summary').textContent = `Уровень ${lv + 1}: порог ${(+$('th').value).toFixed(3)}, gain ${$('gain').value}, скорость ${$('speed').value}, громкость ${$('vol').value}`;
+}
+function save() {
+  const p = { leak };
+  for (const id of ['th', 'gain', 'speed', 'vol']) p[id] = +$(id).value;
+  try { localStorage.setItem(KEY(lv), JSON.stringify(p)); } catch {}
+  summary();
+}
+function resetCalib() {
+  calib = null;
+  $('calib').textContent = 'Калибровка тишины (2 сек)';
+  $('full').textContent = 'Настроить уровень по всей песне';
+  $('calib').disabled = $('full').disabled = !analyser;
+}
+function loadLevel(i) {
+  lv = i;
+  const p = preset(i);
+  for (const id of ['th', 'gain', 'speed', 'vol']) $(id).value = p[id];
+  leak = p.leak; audio.volume = p.vol; mHist = [];
+  const source = songKey = files[i] || p.file;
+  audio.src = cache[source]?.item?.url || source;
+  $('play').disabled = $('seek').disabled = false;
+  $('seek').value = 0;
+  document.querySelectorAll('#levels button').forEach((b, n) => b.classList.toggle('sel', n === i));
+  score = [0, 0]; $('sp').textContent = $('sb').textContent = 0;
+  $('endScreen').hidden = true;
+  resetCalib(); labels(); summary();
+  paused = false; $('pause').textContent = 'Пауза';
+  if (running) { serve(1); audio.play().catch(() => {}); }
+}
+
+// Each song is downloaded once and played from memory. Its loudness curve is computed
+// offline, so the player itself is never routed through Web Audio (avoids stutter).
+const cache = {};
+function prepare(src) {
+  return cache[src] ||= (async () => {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(res.status);
+    const blob = await res.blob();
+    const item = { url: URL.createObjectURL(blob), env: null };
+    cache[src].item = item;
+    try {
+      const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const song = await new Off(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+      const off = new Off(1, song.length, song.sampleRate);
+      const node = off.createBufferSource();
+      node.buffer = song;
+      bandpass(node, off).connect(off.destination);
+      node.start();
+      const data = (await off.startRendering()).getChannelData(0);
+      const hop = Math.round(song.sampleRate * .02);
+      item.env = [];
+      for (let i = 0; i < data.length; i += hop) {
+        const part = data.subarray(i, i + hop);
+        let sum = 0;
+        for (const v of part) sum += v * v;
+        item.env.push(Math.sqrt(sum / part.length));
+      }
+    } catch (e) { console.warn('Loudness analysis failed', e); }
+    return item;
+  })();
+}
+let songKey = '';
+function musicLevel() {
+  const env = cache[songKey]?.item?.env;
+  return !env || audio.paused ? 0 : (env[Math.floor(audio.currentTime / .02)] || 0) * audio.volume;
+}
+
+// Same filters for mic and music, so their levels are comparable
+function bandpass(node, ac = ctx) {
+  for (const [type, freq] of [['highpass', 280], ['highpass', 280], ['lowpass', 3400], ['lowpass', 3400]]) {
+    const f = ac.createBiquadFilter();
+    f.type = type; f.frequency.value = freq; f.Q.value = 0.707;
+    node.connect(f); node = f;
+  }
+  return node;
+}
+
+function rms(a, data) {
+  a.getFloatTimeDomainData(data);
+  let sum = 0;
+  for (const s of data) sum += s * s;
+  return Math.sqrt(sum / data.length);
+}
+
+async function startMic() {
+  if (starting) return;
+  starting = true;
+  $('errScreen').hidden = true;
+  try {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw { name: 'Insecure' };
+    // Create the context inside the click gesture (autoplay policy)
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume();
+    // Start the level's music from the beginning inside the click gesture
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+    });
+    const node = bandpass(ctx.createMediaStreamSource(stream));
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    node.connect(analyser); // never routed to speakers
+    buf = new Float32Array(analyser.fftSize);
+    stream.getAudioTracks()[0].onended = () => fail({ name: 'Ended' });
+    $('startScreen').hidden = true;
+    resetCalib();
+    $('status').textContent = 'Микрофон включён';
+    serve(Math.random() < .5 ? 1 : -1);
+    running = true; paused = false; $('pause').textContent = 'Пауза';
+  } catch (e) { fail(e); }
+  starting = false;
+}
+
+function fail(e) {
+  const msg = {
+    Insecure: 'Микрофон работает только по HTTPS (или на localhost). Откройте игру по защищённой ссылке GitHub Pages.',
+    NotAllowedError: 'Доступ к микрофону запрещён. Разрешите его в настройках сайта (значок слева от адреса) и попробуйте снова.',
+    NotFoundError: 'Микрофон не найден. Подключите его и попробуйте снова.',
+    NotReadableError: 'Микрофон занят или не отвечает. Закройте другие программы, которые его используют.',
+    Ended: 'Микрофон отключился. Подключите его и попробуйте снова.'
+  };
+  stream?.getTracks().forEach(t => t.stop());
+  analyser = null; running = false; voice = level = 0;
+  audio.pause(); resetCalib();
+  $('status').textContent = 'Микрофон выключен';
+  $('errText').textContent = msg[e.name] || 'Не удалось включить микрофон. Проверьте устройство и попробуйте снова.';
+  $('startScreen').hidden = true;
+  $('errScreen').hidden = false;
+}
+
+function readVoice(now) {
+  if (!analyser) return;
+  level = rms(analyser, buf);
+  // Loudest music in the last 450 ms covers the speaker-to-mic delay
+  mHist.push([now, musicLevel()]);
+  while (now - mHist[0][0] > 450) mHist.shift();
+  mHold = Math.max(...mHist.map(m => m[1]));
+  const th = +$('th').value, range = 0.1 / +$('gain').value;
+  gate = th + Math.min(leak * mHold, .08);
+  voice = level < gate ? 0 : clamp((level - gate) / range, 0, 1);
+  if (calib) {
+    calib.data.push([level, mHold]);
+    voice = 0;
+    if (!calib.full && now - calib.t0 >= 2000) finishCalib();
+  }
+}
+function finishCalib() {
+  if (!calib?.data.length) return resetCalib();
+  const pct = (arr, p) => arr.sort((a, b) => a - b)[Math.floor(arr.length * p)];
+  const withMusic = calib.data.filter(d => d[1] > .005);
+  const music = withMusic.length > calib.data.length / 4;
+  // With music: learn how much of it leaks into the mic. Without: measure room noise.
+  if (music) leak = clamp(pct(withMusic.map(d => d[0] / d[1]), calib.full ? .99 : .95) * 1.2, 0, 3);
+  $('th').value = clamp(pct(calib.data.map(d => d[0]), music ? .1 : .95) * 1.3 + .003, .002, .2);
+  const full = calib.full;
+  resetCalib(); labels(); save();
+  if (full && running) { audio.currentTime = 0; audio.play().catch(() => {}); serve(1); }
+}
+function beginCalib(full) {
+  ctx.resume();
+  if (full) audio.currentTime = 0;
+  audio.play().catch(() => {});
+  calib = { t0: performance.now(), data: [], full };
+  $('calib').disabled = $('full').disabled = true;
+  $(full ? 'full' : 'calib').textContent = 'Слушаю, молчите…';
+}
+$('calib').onclick = () => beginCalib(false);
+$('full').onclick = () => beginCalib(true);
+
+/* ---------- Game ---------- */
+const DIFF = {
+  easy: { speed: 270, react: .25, err: 105 },
+  mid:  { speed: 390, react: .16, err: 80 },
+  hard: { speed: 560, react: .08, err: 68 }
+};
+let running = false, paused = false, shake = 0, wait = 0;
+let player = H - PH, bot = (H - PH) / 2, botTarget = H / 2, botTimer = 0, botErr = 0;
+let score = [0, 0], trail = [];
+const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, speed: 420 };
+const newErr = () => botErr = (Math.random() * 2 - 1) * DIFF[$('diff').value].err;
+
+function serve(dir) {
+  const a = (Math.random() - .5) * .9;
+  Object.assign(ball, { x: W / 2, y: H / 2, speed: 420 });
+  ball.vx = Math.cos(a) * ball.speed * dir;
+  ball.vy = Math.sin(a) * ball.speed;
+  trail = []; wait = 1; newErr();
+}
+
+function bounce(paddleY, dir) {
+  // Hit position on the paddle (-1 top .. 1 bottom) sets the angle
+  const rel = clamp((ball.y - paddleY - PH / 2) / (PH / 2), -1, 1);
+  ball.speed = Math.min(ball.speed * 1.04, 1000);
+  ball.vx = Math.cos(rel * .96) * ball.speed * dir;
+  ball.vy = Math.sin(rel * .96) * ball.speed;
+  shake = 6; newErr();
+}
+
+function update(dt) {
+  // Frame-rate independent lerp: fast rise, snappy fall
+  const target = (H - PH) * (1 - voice);
+  const base = target < player ? .35 : .25;
+  const k = 1 - Math.pow(1 - clamp(base * +$('speed').value, 0, .9), dt * 60);
+  player += (target - player) * k;
+  if (!running || calib) return;
+
+  const d = DIFF[$('diff').value];
+  botTimer -= dt;
+  if (botTimer <= 0) {
+    botTimer = d.react;
+    botTarget = ball.vx > 0 ? ball.y + botErr : H / 2;
+  }
+  bot = clamp(bot + clamp(botTarget - PH / 2 - bot, -d.speed * dt, d.speed * dt), 0, H - PH);
+  if (wait > 0) { wait -= dt; return; }
+
+  // Sub-steps prevent the ball from tunnelling through paddles
+  const n = 4, h = dt / n;
+  for (let i = 0; i < n; i++) {
+    const oldX = ball.x;
+    ball.x += ball.vx * h; ball.y += ball.vy * h;
+    if ((ball.y < R && ball.vy < 0) || (ball.y > H - R && ball.vy > 0)) {
+      ball.vy *= -1; ball.y = clamp(ball.y, R, H - R); shake = 3;
+    }
+    const touches = y => ball.y + R >= y && ball.y - R <= y + PH;
+    if (ball.vx < 0 && oldX - R >= PX + PW && ball.x - R <= PX + PW && touches(player)) {
+      ball.x = PX + PW + R; bounce(player, 1);
+    } else if (ball.vx > 0 && oldX + R <= BX && ball.x + R >= BX && touches(bot)) {
+      ball.x = BX - R; bounce(bot, -1);
+    }
+    if (ball.x < -R || ball.x > W + R) {
+      const who = ball.x < 0 ? 1 : 0;
+      score[who]++; shake = 10;
+      $('sp').textContent = score[0]; $('sb').textContent = score[1];
+      serve(who ? -1 : 1);
+      return;
+    }
+  }
+  trail.push([ball.x, ball.y]);
+  if (trail.length > 9) trail.shift();
+}
+
+function neon(color, blur) { g.fillStyle = g.strokeStyle = g.shadowColor = color; g.shadowBlur = blur; }
+function circle(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); }
+
+function draw() {
+  g.save();
+  g.fillStyle = '#07091E'; g.fillRect(0, 0, W, H);
+  if (shake > .3 && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    g.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+  shake *= .85;
+  g.lineWidth = 3;
+  neon('#00F0FF', 14); g.strokeRect(8, 8, W / 2 - 8, H - 16);
+  neon('#FF007F', 14); g.strokeRect(W / 2, 8, W / 2 - 8, H - 16);
+  neon('#8f7bff', 8);
+  g.setLineDash([14, 12]);
+  g.beginPath(); g.moveTo(W / 2, 8); g.lineTo(W / 2, H - 8); g.stroke();
+  g.setLineDash([]);
+  circle(W / 2, H / 2, 70); g.stroke();
+
+  neon('#00F0FF', 24); g.fillRect(PX, player, PW, PH);
+  neon('#FF007F', 24); g.fillRect(BX, bot, PW, PH);
+  neon(LEVELS[lv].ball, 0);
+  trail.forEach(([x, y], i) => {
+    g.globalAlpha = (i + 1) / trail.length * .35;
+    circle(x, y, R * (i + 1) / trail.length); g.fill();
+  });
+  g.globalAlpha = 1;
+  neon(LEVELS[lv].ball, 22); circle(ball.x, ball.y, R); g.fill();
+  if (paused) {
+    g.textAlign = 'center'; g.font = '900 52px Arial Black, sans-serif';
+    g.fillText('Пауза', W / 2, H / 2 - 100);
+  }
+  g.restore();
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, .033);
+  last = now;
+  readVoice(now);
+  if (running && !paused && ctx.state !== 'running') ctx.resume();
+  if (!paused) update(dt);
+  draw();
+  const meter = v => Math.sqrt(clamp(v / .3, 0, 1)) * 100 + '%';
+  $('level').style.width = meter(level);
+  $('level').classList.toggle('on', voice > 0);
+  $('mark').style.left = meter(gate);
+  $('debug').textContent = analyser ? `Микрофон: ${level.toFixed(3)} · порог сейчас: ${gate.toFixed(3)}` : '';
+  requestAnimationFrame(loop);
+}
+
+/* ---------- UI and music player ---------- */
+const audio = $('audio');
+const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
+function labels() {
+  $('thV').textContent = (+$('th').value).toFixed(3);
+  $('gainV').textContent = (+$('gain').value).toFixed(1) + '×';
+  $('speedV').textContent = (+$('speed').value).toFixed(1) + '×';
+}
+['th', 'gain', 'speed'].forEach(id => $(id).oninput = () => { labels(); save(); });
+document.querySelectorAll('#levels button').forEach(b => b.onclick = () => loadLevel(+b.dataset.l));
+$('next').onclick = () => loadLevel((lv + 1) % 3);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && running && !paused && !audio.ended) { ctx.resume(); audio.play().catch(() => {}); }
+});
+function setFull(on) {
+  document.body.classList.toggle('full', on);
+  $('fs').textContent = on ? 'Свернуть' : 'На весь экран';
+  // iPhone has no element fullscreen: the CSS class alone fills the window there
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) document.exitFullscreen();
+}
+$('fs').onclick = () => setFull(!document.body.classList.contains('full'));
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setFull(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setFull(false); });
+audio.onended = () => {
+  if (calib) return finishCalib();
+  if (!running) return;
+  paused = true;
+  $('endText').textContent = `Уровень ${lv + 1} пройден. Счёт ${score[0]} : ${score[1]}`;
+  $('next').textContent = lv < 2 ? 'Следующий уровень' : 'Сначала';
+  $('endScreen').hidden = false;
+};
+$('start').onclick = $('retry').onclick = startMic;
+$('toggle').onclick = () => {
+  const p = $('panel');
+  p.hidden = !p.hidden;
+  $('toggle').setAttribute('aria-expanded', !p.hidden);
+  if (!p.hidden) p.scrollIntoView({ block: 'nearest' });
+};
+$('pause').onclick = () => {
+  if (!running) return;
+  paused = !paused;
+  $('pause').textContent = paused ? 'Продолжить' : 'Пауза';
+  if (paused) audio.pause(); else audio.play().catch(() => {});
+};
+$('file').onchange = e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (files[lv]) URL.revokeObjectURL(files[lv]);
+  files[lv] = URL.createObjectURL(file);
+  prepare(files[lv]).catch(() => {});
+  loadLevel(lv);
+};
+$('vol').oninput = () => { audio.volume = +$('vol').value; save(); };
+$('play').onclick = () => {
+  ctx?.resume();
+  if (audio.paused) audio.play().catch(() => $('time').textContent = 'Не удалось воспроизвести файл');
+  else audio.pause();
+};
+audio.onplay = () => $('play').textContent = 'Пауза музыки';
+audio.onpause = () => $('play').textContent = 'Играть';
+audio.onerror = () => {
+  $('time').textContent = files[lv] ? 'Этот формат не поддерживается' : `Нет файла music${lv + 1}.mp3`;
+  $('play').disabled = $('seek').disabled = true;
+};
+audio.ontimeupdate = audio.onloadedmetadata = () => {
+  $('time').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
+  if (audio.duration) $('seek').value = audio.currentTime / audio.duration * 1000;
+};
+$('seek').oninput = e => { if (audio.duration) audio.currentTime = e.target.value / 1000 * audio.duration; };
+
+// Download all songs before the game can start
+(async () => {
+  $('start').disabled = true;
+  $('start').textContent = 'Загрузка музыки…';
+  await Promise.allSettled(LEVELS.map(l => prepare(l.file)));
+  $('start').disabled = false;
+  $('start').textContent = 'Старт';
+  if (!running) loadLevel(lv);
+})();
+loadLevel(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
